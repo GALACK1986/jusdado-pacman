@@ -197,7 +197,7 @@ else if(face.naturalWidth){g.save();box(x-28,y-28,56,56,28,hunt>0?'#ffb400':powe
 $('#pts').textContent=score+' PTS';$('#life').textContent=hp>4?'♥ ×'+hp:'♥'.repeat(hp);$('#best').textContent='RÉCORD '+record
 const effects=[[hunt,'💉'],[power,'🥤'],[fast,'⚡'],[beer,'🍺']].filter(([n])=>n>0).map(([n,k])=>k+Math.ceil(n))
 if(hammer)effects.push('🏋️')
-$('#stage').textContent=t<until?notice:(level+1)+' / 5 · '+levels[level]+(level===4?' · 💉 → 🍔':' · '+dots.size+' puntos por recoger')
+$('#stage').textContent=t<until?notice:(level+1)+' / 5 · '+levels[level]+(level===4?' · Recoge 💉 y atrapa a la 🍔 gigante':dots.size===1?' · Queda 1 bolita':' · Quedan '+dots.size+' bolitas')
 $('#statusText').textContent=effects.join(' ')|| (level===4?'¡A por el jefe!':'Desliza para girar')
 requestAnimationFrame(draw)}
 requestAnimationFrame(draw)
@@ -214,37 +214,66 @@ $('#guide').onclick=()=>{
  $('#content').innerHTML='<h2>Guía del reto</h2><p>Recoge los puntos de los cuatro niveles y devora al jefe en la ronda final.</p><p>🍗 Pollo +150 · 🥦 Vida extra<br>⚡ Preentreno ×2 durante 6 s<br>🏋️ Gira para romper un muro interior<br>🍺 Invierte los controles 4 s<br>🥤 Escudo 6 s · 💉 Come rivales 8 s<br>🍕 Te persigue · 🍩 Se multiplica</p><p>🎙️ Voz de Jusdado · Usa 🔊 para silenciar voz y música.</p>'
  modal()
 }
-async function ranking(save=false){
- const name=$('#alias')?.value.trim()
- if(save&&!name)return
- let rows,heading='Top 10 semanal'
- try{
- if(location.hostname.endsWith('.github.io')||location.protocol==='file:')throw Error()
- const r=await fetch('/scores',save?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,score})}:{})
- if(!r.ok)throw Error()
- rows=await r.json()
- if(!Array.isArray(rows))throw Error()
- }catch{
- heading='Top local'
- const now=new Date()
- now.setUTCDate(now.getUTCDate()-(now.getUTCDay()+6)%7)
- const key='week'+now.toISOString().slice(0,10)
- try{
- const m=new Map(JSON.parse(localStorage.getItem(key)||'[]'))
- if(save)m.set(name,Math.max(score,m.get(name)||0))
- rows=[...m].sort((a,b)=>b[1]-a[1]).slice(0,10)
- localStorage.setItem(key,JSON.stringify(rows))
- }catch{rows=[];heading='Sin conexión'}
+const repo='GALACK1986/jusdado-pacman'
+function weekStart(date=new Date()){
+ const monday=new Date(date)
+ monday.setUTCHours(0,0,0,0)
+ monday.setUTCDate(monday.getUTCDate()-(monday.getUTCDay()+6)%7)
+ return monday.toISOString()
+}
+function scoreTitle(points,week){
+ return '[Jusdado Top '+week.slice(0,10)+'] '+points+' pts'
+}
+async function weeklyScores(week){
+ const best=new Map()
+ for(let page=1;;page++){
+  const query=new URLSearchParams({state:'all',sort:'created',direction:'desc',since:week,per_page:'100',page:String(page)})
+  const response=await fetch('https://api.github.com/repos/'+repo+'/issues?'+query,{cache:'no-store'})
+  if(!response.ok)throw Error('GitHub '+response.status)
+  const issues=await response.json()
+  for(const issue of issues){
+   const points=Number(issue.title.match(/ (\d+) pts$/)?.[1])
+   if(issue.pull_request||issue.created_at.slice(0,10)<week.slice(0,10)||issue.title!==scoreTitle(points,week)||!Number.isSafeInteger(points)||points<=0||points%10!==0)continue
+   const player=issue.user.login
+   best.set(player,Math.max(points,best.get(player)||0))
+  }
+  if(issues.length<100||issues[issues.length-1].created_at.slice(0,10)<week.slice(0,10))break
  }
- $('#content').innerHTML='<h2>'+heading+'</h2><p>Cada lunes a las 00:00 UTC</p><ol></ol>'
- for(const [alias,n] of rows){let li=document.createElement('li');li.textContent=alias+' · '+n+' pts';$('ol').append(li)}
- if(!rows.length)$('ol').textContent='Sin puntuaciones'
- if(mode==='end'&&score&&!save){
- $('#content').insertAdjacentHTML('beforeend','<p>Tu mejor marca por alias · '+score+' pts</p><input id=alias placeholder="Alias visible" maxlength=16><button id=save>Guardar</button>')
- $('#save').onclick=()=>ranking(true)
+ return [...best].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])).slice(0,10)
+}
+async function ranking(){
+ const week=weekStart()
+ const content=$('#content')
+ content.innerHTML='<h2>Top 10 semanal</h2><p>Mejor marca de cada jugador desde el lunes a las 00:00 UTC.</p><p id="rankStatus" role="status">Cargando marcas…</p><ol></ol>'
+ const status=content.querySelector('#rankStatus'),list=content.querySelector('ol')
+ if(mode==='end'&&score>0){
+  const button=document.createElement('button')
+  button.textContent='Publicar mis '+score+' pts en GitHub'
+  button.onclick=()=>{
+   const params=new URLSearchParams({title:scoreTitle(score,weekStart()),body:'Marca semanal de Jusdado Pacman. Nivel alcanzado: '+levels[level]+'.'})
+   window.open('https://github.com/'+repo+'/issues/new?'+params,'_blank','noopener')
+  }
+  const hint=document.createElement('p')
+  hint.textContent='Confirma la publicación en GitHub con tu cuenta. Tu usuario y puntuación serán públicos.'
+  content.append(hint,button)
+ }
+ const reload=document.createElement('button')
+ reload.textContent='Actualizar Top'
+ reload.onclick=ranking
+ content.append(reload)
+ try{
+  const rows=await weeklyScores(week)
+  status.textContent=rows.length?'':'Todavía no hay marcas esta semana.'
+  for(const [name,points] of rows){
+   const row=document.createElement('li')
+   row.textContent=name+' · '+points+' pts'
+   list.append(row)
+  }
+ }catch{
+  status.textContent='GitHub no ha podido cargar el Top. Vuelve a intentarlo en unos minutos.'
  }
 }
-$('#rank').onclick=()=>{$('#content').textContent='Cargando…';modal();ranking()}
+$('#rank').onclick=()=>{modal();ranking()}
 $('#wa').onclick=()=>{
  const link=location.protocol.startsWith('http')&&!location.hostname.includes('preview.chatgpt.site')?location.href:''
  window.open('https://wa.me/?text='+encodeURIComponent('🏆 Jusdado Pacman · '+score+' puntos en '+levels[level]+'. ¿Me superas esta semana? '+link),'_blank','noopener')
